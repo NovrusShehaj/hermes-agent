@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import * as sessionActions from '@/app/session/hooks/use-session-actions/utils'
+
 import {
   $connectionRequests,
   applyConnectionUpdate,
@@ -238,6 +240,61 @@ describe('connection-request store', () => {
     )
     expect(await respondToConnectionRequest(req, { settled_by: 'continue' })).toBe(false)
     expect(hasConnectionRequest('a')).toBe(false)
+  })
+
+  it.each(['replaced', 'settled'] as const)(
+    'does not send an answer to a %s card while its owner is resolving',
+    async retirement => {
+      const rpc = vi.fn().mockResolvedValue({ status: 'ok', settled: true })
+
+      setOwnerGateway(rpc)
+      const req = request('a')
+
+      setConnectionRequest(req)
+      let resolveOwner!: (owner: { connectionId: string; profile: string }) => void
+
+      const lookup = vi.spyOn(sessionActions, 'resolveSessionOwner').mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveOwner = resolve
+          })
+      )
+
+      try {
+        const answering = respondToConnectionRequest(req, { settled_by: 'continue' })
+
+        if (retirement === 'replaced') {
+          setConnectionRequest(request('a', 'op-new'))
+        } else {
+          updateConnectionRequest('a', frame({ gmail: 'skipped' }, { settled: true, settled_by: 'continue' }))
+        }
+
+        resolveOwner({ connectionId: 'local', profile: 'default' })
+
+        expect(await answering).toBe(false)
+        expect(rpc).not.toHaveBeenCalled()
+      } finally {
+        lookup.mockRestore()
+      }
+    }
+  )
+
+  it('leaves a card answer unsent when its owner lookup is unavailable', async () => {
+    const rpc = vi.fn().mockResolvedValue({ status: 'ok', settled: true })
+
+    setOwnerGateway(rpc)
+    const req = request('a')
+
+    setConnectionRequest(req)
+    const lookup = vi.spyOn(sessionActions, 'resolveSessionOwner').mockRejectedValueOnce(new Error('unavailable'))
+
+    try {
+      expect(await respondToConnectionRequest(req, { settled_by: 'continue' })).toBe(false)
+      expect(rpc).not.toHaveBeenCalled()
+      expect(hasConnectionRequest('a')).toBe(true)
+    } finally {
+      lookup.mockRestore()
+    }
   })
 
   it('typing while the card is open sends Continue, not a per-target decline', async () => {
