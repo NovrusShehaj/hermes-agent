@@ -24,7 +24,7 @@ import { resolveSessionOwner } from '@/app/session/hooks/use-session-actions/uti
 import type { SetupField } from '@/components/ui/setup-field-list'
 import { connectorText } from '@/lib/connector-tools'
 
-import { $gateway, requestGatewayForAgent } from './gateway'
+import { requestGatewayForAgent } from './gateway'
 import { registerParkedCardAnswer } from './parked-card-answers'
 import { $activeGatewayProfile } from './profile'
 import { $userRequest } from './session-card-wait'
@@ -511,7 +511,7 @@ export const connectionRequestOpen = (
 }
 
 /** Drive the operation. The entry stays in the store: the backend answers with `connection.update`
- *  and the card re-renders from that; only settlement removes it. */
+ *  and the card re-renders from that; recheck the operation after asynchronous owner lookup. */
 export async function respondToConnectionRequest(
   request: ConnectionRequest,
   outcome: ConnectionAnswer
@@ -528,11 +528,11 @@ export async function respondToConnectionRequest(
 
   const owner = await connectionOwnerFor(request.sessionId, 'connection.respond')
 
-  if (owner) {
-    await requestGatewayForAgent(owner.connectionId, owner.profile, 'connection.respond', params)
-  } else {
-    await $gateway.get()?.request('connection.respond', params)
+  if (!owner || !connectionRequestOpen(request)) {
+    return false
   }
+
+  await requestGatewayForAgent(owner.connectionId, owner.profile, 'connection.respond', params)
 
   return true
 }
